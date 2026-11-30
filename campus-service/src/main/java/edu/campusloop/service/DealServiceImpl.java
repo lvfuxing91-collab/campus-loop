@@ -70,10 +70,13 @@ public class DealServiceImpl implements DealService {
         deal.setStatus(DealStatus.PENDING);
         deal.setCreatedAt(now);
         deal.setUpdatedAt(now);
-        long id = deals.insert(deal);
-        audit(buyerId, "发起流转", "对物品 #" + itemId + " 发起流转 #" + id);
-        LOG.info("用户 " + buyerId + " 对物品 " + itemId + " 发起流转 " + id);
-        return id;
+        final long[] insertedId = new long[1];
+        transactions.inTransaction(() -> {
+            insertedId[0] = deals.insert(deal);
+            audit(buyerId, "发起流转", "对物品 #" + itemId + " 发起流转 #" + insertedId[0]);
+        });
+        LOG.info("用户 " + buyerId + " 对物品 " + itemId + " 发起流转 " + insertedId[0]);
+        return insertedId[0];
     }
 
     @Override
@@ -238,10 +241,6 @@ public class DealServiceImpl implements DealService {
         log.setAction(action);
         log.setDetail(detail);
         log.setCreatedAt(LocalDateTime.now());
-        try {
-            logs.insert(log);
-        } catch (RuntimeException e) {
-            LOG.warning("操作日志写入失败：" + e.getMessage());
-        }
+        logs.insert(log);
     }
 }
