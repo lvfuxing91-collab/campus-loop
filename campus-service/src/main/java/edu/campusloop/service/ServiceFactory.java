@@ -33,7 +33,7 @@ public final class ServiceFactory {
         this.dealService = new DealServiceImpl(users, items, deals, logs, transactions);
         this.reviewService = new ReviewServiceImpl(users, deals, reviews, logs, transactions);
         this.statsService = new StatsServiceImpl(users, items, deals, carbonFactors);
-        this.adminService = new AdminServiceImpl(users, categories, items, logs, statsService);
+        this.adminService = new AdminServiceImpl(users, categories, items, deals, logs, statsService, transactions);
     }
 
     public AuthService authService() {

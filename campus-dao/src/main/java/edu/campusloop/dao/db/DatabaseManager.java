@@ -89,14 +89,26 @@ public final class DatabaseManager {
 
     public void executeScript(InputStream input, String sourceName) {
         String script = readText(input, sourceName);
-        try (Connection connection = openConnection();
-             Statement statement = connection.createStatement()) {
+        inTransaction(connection -> {
+            executeScript(connection, script, sourceName);
+            return null;
+        });
+    }
+
+    /** 在调用方提供的事务连接上执行脚本，供建表与种子数据原子初始化使用。 */
+    void executeScript(Connection connection, String script, String sourceName) {
+        try (Statement statement = connection.createStatement()) {
             for (String sql : splitStatements(script)) {
                 statement.execute(sql);
             }
         } catch (SQLException e) {
             throw new DataAccessException(SqlErrors.friendlyMessage(e), SqlErrors.detail("执行脚本", sourceName), e);
         }
+    }
+
+    /** 读取 UTF-8 SQL 资源，去掉可选 BOM。 */
+    String readScript(InputStream input, String sourceName) {
+        return readText(input, sourceName);
     }
 
     /**
