@@ -35,30 +35,61 @@
 
 ### 环境要求
 
-- JDK 8 或更高（推荐 JDK 8，与编译目标一致）
-- 无需安装 Maven，项目自带 `mvnw`
+- 构建需要 JDK 8 或更高；运行已构建的 JAR 需要 Java 运行环境和图形桌面。
+- 无需单独安装 Maven，项目自带 Maven Wrapper。首次构建可能需要联网下载 Maven 和依赖。
+- 以下命令均在项目根目录（包含 `pom.xml` 和 `mvnw.cmd` 的目录）执行。
 
-### 构建
+### Windows PowerShell：构建并启动
 
-Windows（cmd / PowerShell）：
+1. 检查 Java 是否可用：
+
+   ```powershell
+   java -version
+   ```
+
+   如果提示找不到 `java`，先安装 JDK，或使用 IntelliJ IDEA 自带的 JBR，并在**当前 PowerShell 窗口**临时设置路径。将下面的路径改为实际 JDK 或 JBR 目录（目录内应有 `bin\java.exe` 和 `bin\javac.exe`）：
+
+   ```powershell
+   $env:JAVA_HOME = 'D:\Program Files\JetBrains\IntelliJ IDEA 2026.2.3\jbr'
+   ```
+
+   ```powershell
+   $env:Path = "$env:JAVA_HOME\bin;$env:Path"
+   ```
+
+   上面的 IDEA 路径仅为示例；设置只对当前窗口生效。重新打开终端后需要再次设置，或自行配置系统的 `JAVA_HOME` 和 `Path`。设置完成后再次运行 `java -version`。
+
+2. 构建项目：
+
+   ```powershell
+   .\mvnw.cmd -B -ntp package
+   ```
+
+   构建成功会显示 `BUILD SUCCESS`，并生成 `campus-app/target/campus-loop.jar`。`target` 不随 Git 提交，首次克隆或清理构建目录后需要重新构建。
+
+3. 启动应用：
+
+   ```powershell
+   java '-Dfile.encoding=UTF-8' -jar 'campus-app/target/campus-loop.jar'
+   ```
+
+   如果提示 `Unable to access jarfile`，请确认当前目录为项目根目录且上一步构建成功。出现 SLF4J 日志绑定提示时，只要登录窗口正常显示即可继续使用。
+
+### Git Bash / macOS / Linux
+
+确认已安装可用 JDK，并在项目根目录执行：
 
 ```bash
-mvnw.cmd clean package
+sh ./mvnw -B -ntp package
 ```
-
-Git Bash / macOS / Linux：
-
-```bash
-./mvnw clean package
-```
-
-### 运行
 
 ```bash
 java -Dfile.encoding=UTF-8 -jar campus-app/target/campus-loop.jar
 ```
 
-首次运行会在 `data/campus.db` 自动建库并写入演示数据；删除该文件即可恢复到初始状态。
+### 数据保存
+
+首次运行会在项目根目录的 `data/campus.db` 自动建库并写入演示数据，后续运行沿用该数据库。数据库包含使用过程中产生的数据；需要重置时，请先备份，再处理原文件。
 
 ### 默认账号
 
@@ -105,8 +136,16 @@ campus-loop/
 
 ## 六、测试
 
+在项目根目录执行，Windows PowerShell：
+
+```powershell
+.\mvnw.cmd -B -ntp test
+```
+
+Git Bash / macOS / Linux：
+
 ```bash
-./mvnw test
+sh ./mvnw -B -ntp test
 ```
 
 测试覆盖工具类、数据访问边界、事务回滚、流转与评价业务、统计导出、完整业务闭环，以及 Swing 表格模型和流转按钮权限。
