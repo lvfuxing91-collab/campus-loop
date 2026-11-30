@@ -4,6 +4,7 @@ import edu.campusloop.core.enums.DealStatus;
 import edu.campusloop.core.enums.ItemCondition;
 import edu.campusloop.core.enums.ItemStatus;
 import edu.campusloop.core.enums.TradeType;
+import edu.campusloop.core.exception.BusinessRuleException;
 import edu.campusloop.core.model.Category;
 import edu.campusloop.core.model.Item;
 import edu.campusloop.core.model.StatsReport;
@@ -15,6 +16,7 @@ import edu.campusloop.core.service.ItemService;
 import edu.campusloop.core.service.ReviewService;
 import edu.campusloop.core.service.StatsService;
 import edu.campusloop.dao.DaoFactory;
+import edu.campusloop.dao.consistency.DataConsistencyChecker;
 import edu.campusloop.dao.db.DatabaseManager;
 import edu.campusloop.dao.db.SchemaInitializer;
 import org.junit.Before;
@@ -82,6 +84,7 @@ public class ServiceFlowIntegrationTest {
 
     private static void resetDatabase() {
         database.execute("DROP TRIGGER IF EXISTS fail_operation_audit");
+        database.execute("DROP TRIGGER IF EXISTS fail_admin_item_update");
         database.execute("DELETE FROM reviews");
         database.execute("DELETE FROM deals");
         database.execute("DELETE FROM favorites");
@@ -167,6 +170,66 @@ public class ServiceFlowIntegrationTest {
         assertTrue(daos.reviewRepository().findByDeal(flow.dealId).isEmpty());
         assertEquals(originalCredit,
                 daos.userRepository().findById(flow.seller.getId()).get().getCreditScore(), 0.001);
+    }
+
+    @Test
+    public void adminTakeDownCancelsAcceptedDealAndKeepsDataConsistent() {
+        FlowContext flow = createPendingFlow("admin_remove");
+        dealService.accept(flow.dealId, flow.seller.getId());
+        long adminId = daos.userRepository().findByUsername("admin").get().getId();
+
+        adminService.takeDownItem(adminId, flow.itemId, "违规物品");
+
+        assertEquals(ItemStatus.OFF_SHELF, daos.itemRepository().findById(flow.itemId).get().getStatus());
+        assertEquals(DealStatus.CANCELLED, daos.dealRepository().findById(flow.dealId).get().getStatus());
+        assertTrue(new DataConsistencyChecker(database).checkAll().isEmpty());
+    }
+
+    @Test
+    public void adminTakeDownRollsBackDealWhenItemUpdateFails() {
+        FlowContext flow = createPendingFlow("admin_rb");
+        dealService.accept(flow.dealId, flow.seller.getId());
+        long adminId = daos.userRepository().findByUsername("admin").get().getId();
+        database.execute("CREATE TRIGGER fail_admin_item_update BEFORE UPDATE OF status ON items "
+                + "WHEN NEW.status = 'OFF_SHELF' BEGIN SELECT RAISE(ABORT, 'forced failure'); END");
+
+        assertThrows(RuntimeException.class, () -> adminService.takeDownItem(adminId, flow.itemId, "违规物品"));
+
+        assertEquals(ItemStatus.RESERVED, daos.itemRepository().findById(flow.itemId).get().getStatus());
+        assertEquals(DealStatus.ACCEPTED, daos.dealRepository().findById(flow.dealId).get().getStatus());
+        assertTrue(new DataConsistencyChecker(database).checkAll().isEmpty());
+    }
+
+    @Test
+    public void nonAdminCannotTakeDownReservedItem() {
+        FlowContext flow = createPendingFlow("admin_denied");
+        dealService.accept(flow.dealId, flow.seller.getId());
+
+        assertThrows(BusinessRuleException.class,
+                () -> adminService.takeDownItem(flow.buyer.getId(), flow.itemId, "违规物品"));
+
+        assertEquals(ItemStatus.RESERVED, daos.itemRepository().findById(flow.itemId).get().getStatus());
+        assertEquals(DealStatus.ACCEPTED, daos.dealRepository().findById(flow.dealId).get().getStatus());
+    }
+
+    @Test
+    public void adminCannotTakeDownCompletedItem() {
+        FlowContext flow = createPendingFlow("admin_done");
+        dealService.accept(flow.dealId, flow.seller.getId());
+        dealService.complete(flow.dealId, flow.seller.getId());
+        long adminId = daos.userRepository().findByUsername("admin").get().getId();
+        StatsReport before = statsService.generate(adminId);
+
+        BusinessRuleException error = assertThrows(BusinessRuleException.class,
+                () -> adminService.takeDownItem(adminId, flow.itemId, "违规物品"));
+
+        assertEquals("物品已完成流转，无法下架", error.getMessage());
+        assertEquals(ItemStatus.COMPLETED, daos.itemRepository().findById(flow.itemId).get().getStatus());
+        assertEquals(DealStatus.COMPLETED, daos.dealRepository().findById(flow.dealId).get().getStatus());
+        StatsReport after = statsService.generate(adminId);
+        assertEquals(before.getCompletedDeals(), after.getCompletedDeals());
+        assertEquals(before.getCarbonSavedKg(), after.getCarbonSavedKg(), 0.001);
+        assertTrue(new DataConsistencyChecker(database).checkAll().isEmpty());
     }
 
     private FlowContext createPendingFlow(String suffix) {

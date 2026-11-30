@@ -11,18 +11,25 @@ public final class SchemaInitializer {
     }
 
     public static void initialize(DatabaseManager database) {
-        runScript(database, "/db/schema.sql");
-        runScript(database, "/db/seed.sql");
+        try (InputStream schema = requireResource("/db/schema.sql");
+             InputStream seed = requireResource("/db/seed.sql")) {
+            String schemaSql = database.readScript(schema, "/db/schema.sql");
+            String seedSql = database.readScript(seed, "/db/seed.sql");
+            database.inTransaction(connection -> {
+                database.executeScript(connection, schemaSql, "/db/schema.sql");
+                database.executeScript(connection, seedSql, "/db/seed.sql");
+                return null;
+            });
+        } catch (IOException e) {
+            throw new DataAccessException("读取数据库脚本失败", e);
+        }
     }
 
-    private static void runScript(DatabaseManager database, String resource) {
-        try (InputStream input = SchemaInitializer.class.getResourceAsStream(resource)) {
-            if (input == null) {
-                throw new IllegalStateException("缺少数据库脚本资源：" + resource);
-            }
-            database.executeScript(input, resource);
-        } catch (IOException e) {
-            throw new DataAccessException("读取数据库脚本失败：" + resource, e);
+    private static InputStream requireResource(String resource) {
+        InputStream input = SchemaInitializer.class.getResourceAsStream(resource);
+        if (input == null) {
+            throw new IllegalStateException("缺少数据库脚本资源：" + resource);
         }
+        return input;
     }
 }

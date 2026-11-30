@@ -37,6 +37,16 @@ public final class DataConsistencyChecker {
     public static final String MULTIPLE_ACCEPTED_DEALS = "MULTIPLE_ACCEPTED_DEALS";
     /** 完成时间与状态不一致。 */
     public static final String COMPLETED_AT_MISMATCH = "COMPLETED_AT_MISMATCH";
+    /** 流转记录中的卖家不是物品发布者。 */
+    public static final String SELLER_NOT_ITEM_OWNER = "SELLER_NOT_ITEM_OWNER";
+    /** 流转已接受，但物品没有进入预订状态。 */
+    public static final String DEAL_ACCEPTED_ITEM_NOT_RESERVED = "DEAL_ACCEPTED_ITEM_NOT_RESERVED";
+    /** 物品处于预订状态，但没有已接受流转。 */
+    public static final String ITEM_RESERVED_WITHOUT_ACCEPTED_DEAL = "ITEM_RESERVED_WITHOUT_ACCEPTED_DEAL";
+    /** SQLite 外键检查发现孤立记录。 */
+    public static final String SQLITE_FOREIGN_KEY_VIOLATION = "SQLITE_FOREIGN_KEY_VIOLATION";
+    /** SQLite 文件完整性检查未通过。 */
+    public static final String SQLITE_INTEGRITY_ERROR = "SQLITE_INTEGRITY_ERROR";
 
     private final DatabaseManager database;
 
@@ -48,16 +58,23 @@ public final class DataConsistencyChecker {
      * 执行全部检查，返回所有发现的问题。空列表表示未发现不一致。
      */
     public List<ConsistencyIssue> checkAll() {
-        List<ConsistencyIssue> issues = new ArrayList<>();
-        issues.addAll(findDealCompletedButItemNot());
-        issues.addAll(findItemCompletedWithoutDeal());
-        issues.addAll(findReviewOnUnfinishedDeal());
-        issues.addAll(findReviewNotParticipant());
-        issues.addAll(findSelfDeal());
-        issues.addAll(findMultipleCompletedDeals());
-        issues.addAll(findMultipleAcceptedDeals());
-        issues.addAll(findCompletedAtMismatch());
-        return issues;
+        return database.inTransaction(connection -> {
+            List<ConsistencyIssue> issues = new ArrayList<>();
+            issues.addAll(findDealCompletedButItemNot());
+            issues.addAll(findItemCompletedWithoutDeal());
+            issues.addAll(findReviewOnUnfinishedDeal());
+            issues.addAll(findReviewNotParticipant());
+            issues.addAll(findSelfDeal());
+            issues.addAll(findMultipleCompletedDeals());
+            issues.addAll(findMultipleAcceptedDeals());
+            issues.addAll(findCompletedAtMismatch());
+            issues.addAll(findSellerNotItemOwner());
+            issues.addAll(findAcceptedDealWithItemNotReserved());
+            issues.addAll(findReservedItemWithoutAcceptedDeal());
+            issues.addAll(findForeignKeyViolations());
+            issues.addAll(findIntegrityErrors());
+            return issues;
+        });
     }
 
     /** 流转已完成，物品却不是 COMPLETED。 */
@@ -200,10 +217,108 @@ public final class DataConsistencyChecker {
                 });
     }
 
+    /** 流转卖家必须是物品发布者，否则权限判断和统计口径都不可信。 */
+    List<ConsistencyIssue> findSellerNotItemOwner() {
+        return collect(
+                "SELECT d.id, d.item_id, d.seller_id, i.owner_id"
+                        + " FROM deals d JOIN items i ON i.id = d.item_id"
+                        + " WHERE d.seller_id <> i.owner_id",
+                SELLER_NOT_ITEM_OWNER,
+                new RowReader() {
+                    @Override
+                    public ConsistencyIssue read(ResultSet rs) throws SQLException {
+                        return new ConsistencyIssue(SELLER_NOT_ITEM_OWNER,
+                                "流转 #" + rs.getLong("id") + " 的卖家 #" + rs.getLong("seller_id")
+                                        + " 不是物品 #" + rs.getLong("item_id")
+                                        + " 的发布者 #" + rs.getLong("owner_id"),
+                                rs.getLong("id"));
+                    }
+                });
+    }
+
+    /** 已接受流转必须把物品锁定为 RESERVED。 */
+    List<ConsistencyIssue> findAcceptedDealWithItemNotReserved() {
+        return collect(
+                "SELECT d.id, d.item_id, i.status AS item_status"
+                        + " FROM deals d JOIN items i ON i.id = d.item_id"
+                        + " WHERE d.status = 'ACCEPTED' AND i.status <> 'RESERVED'",
+                DEAL_ACCEPTED_ITEM_NOT_RESERVED,
+                new RowReader() {
+                    @Override
+                    public ConsistencyIssue read(ResultSet rs) throws SQLException {
+                        return new ConsistencyIssue(DEAL_ACCEPTED_ITEM_NOT_RESERVED,
+                                "流转 #" + rs.getLong("id") + " 已接受，但物品 #"
+                                        + rs.getLong("item_id") + " 状态为 " + rs.getString("item_status"),
+                                rs.getLong("id"));
+                    }
+                });
+    }
+
+    /** RESERVED 物品必须有一条已接受流转；多条已接受由另一规则报告。 */
+    List<ConsistencyIssue> findReservedItemWithoutAcceptedDeal() {
+        return collect(
+                "SELECT i.id FROM items i WHERE i.status = 'RESERVED'"
+                        + " AND NOT EXISTS (SELECT 1 FROM deals d"
+                        + "   WHERE d.item_id = i.id AND d.status = 'ACCEPTED')",
+                ITEM_RESERVED_WITHOUT_ACCEPTED_DEAL,
+                new RowReader() {
+                    @Override
+                    public ConsistencyIssue read(ResultSet rs) throws SQLException {
+                        return new ConsistencyIssue(ITEM_RESERVED_WITHOUT_ACCEPTED_DEAL,
+                                "物品 #" + rs.getLong("id") + " 处于预订状态，但缺少已接受的流转记录",
+                                rs.getLong("id"));
+                    }
+                });
+    }
+
+    /** 使用 SQLite 原生外键检查补足仓储查询无法发现的孤立记录。 */
+    List<ConsistencyIssue> findForeignKeyViolations() {
+        return collect(
+                "PRAGMA foreign_key_check",
+                SQLITE_FOREIGN_KEY_VIOLATION,
+                new RowReader() {
+                    @Override
+                    public ConsistencyIssue read(ResultSet rs) throws SQLException {
+                        long rowId = rs.getLong("rowid");
+                        return new ConsistencyIssue(SQLITE_FOREIGN_KEY_VIOLATION,
+                                "表 " + rs.getString("table") + " 的记录 #" + rowId
+                                        + " 引用了不存在的 " + rs.getString("parent") + " 记录",
+                                rowId);
+                    }
+                });
+    }
+
+    /** quick_check 比 integrity_check 更适合每次验收运行，返回 ok 表示文件健康。 */
+    List<ConsistencyIssue> findIntegrityErrors() {
+        return collect(
+                "SELECT quick_check AS detail FROM pragma_quick_check WHERE quick_check <> 'ok'",
+                SQLITE_INTEGRITY_ERROR,
+                new RowReader() {
+                    @Override
+                    public ConsistencyIssue read(ResultSet rs) throws SQLException {
+                        return new ConsistencyIssue(SQLITE_INTEGRITY_ERROR,
+                                "SQLite 文件完整性异常：" + rs.getString("detail"), 0L);
+                    }
+                });
+    }
+
     private List<ConsistencyIssue> collect(String sql, String rule, RowReader reader) {
+        Connection transactionConnection = database.currentTransactionConnection();
+        if (transactionConnection != null) {
+            return collect(transactionConnection, sql, rule, reader);
+        }
+        try (Connection connection = database.openConnection()) {
+            return collect(connection, sql, rule, reader);
+        } catch (SQLException e) {
+            throw new DataAccessException("数据一致性检查失败，请稍后重试",
+                    "一致性检查：" + rule + "：" + sql, e);
+        }
+    }
+
+    private List<ConsistencyIssue> collect(Connection connection, String sql,
+                                           String rule, RowReader reader) {
         List<ConsistencyIssue> issues = new ArrayList<>();
-        try (Connection connection = database.openConnection();
-             Statement statement = connection.createStatement();
+        try (Statement statement = connection.createStatement();
              ResultSet resultSet = statement.executeQuery(sql)) {
             while (resultSet.next()) {
                 issues.add(reader.read(resultSet));

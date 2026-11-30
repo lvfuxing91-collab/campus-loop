@@ -18,6 +18,7 @@ import edu.campusloop.core.repository.ReviewRepository;
 import edu.campusloop.core.repository.UserRepository;
 import edu.campusloop.core.util.PasswordUtil;
 import edu.campusloop.dao.db.DatabaseManager;
+import edu.campusloop.dao.db.SchemaInitializer;
 import edu.campusloop.dao.repository.CategoryRepositoryImpl;
 import edu.campusloop.dao.repository.DealRepositoryImpl;
 import edu.campusloop.dao.repository.FavoriteRepositoryImpl;
@@ -28,7 +29,9 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -357,6 +360,44 @@ public class CampusDatabaseTest {
         assertEquals(11, countExplicitIndexes());
     }
 
+    @Test
+    public void sqlScriptFailureRollsBackEarlierStatements() {
+        database.execute("DROP TABLE IF EXISTS script_atomic_test");
+        String script = "CREATE TABLE script_atomic_test(id INTEGER PRIMARY KEY);"
+                + "INSERT INTO missing_table(id) VALUES (1);";
+
+        try {
+            database.executeScript(new ByteArrayInputStream(script.getBytes(StandardCharsets.UTF_8)),
+                    "atomic-test.sql");
+            fail("脚本中途失败时应抛出数据访问异常");
+        } catch (DataAccessException expected) {
+            assertTrue(expected.getDetail().contains("atomic-test.sql"));
+        }
+
+        assertFalse(tableExists("script_atomic_test"));
+    }
+
+    @Test
+    public void initializationRollsBackSchemaWhenSeedFails() {
+        String[] tables = {"reviews", "deals", "favorites", "operation_logs", "items",
+                "carbon_factors", "categories", "users"};
+        for (String table : tables) {
+            database.execute("DROP TABLE IF EXISTS " + table);
+        }
+        database.execute("CREATE TABLE users(id INTEGER PRIMARY KEY)");
+
+        try {
+            SchemaInitializer.initialize(database);
+            fail("种子数据写入失败时应回滚初始化");
+        } catch (DataAccessException expected) {
+            assertTrue(expected.getDetail().contains("seed.sql"));
+        }
+
+        assertTrue(tableExists("users"));
+        assertFalse(tableExists("categories"));
+        assertFalse(tableExists("items"));
+    }
+
     private boolean indexExists(String name) {
         try (Connection connection = database.openConnection();
              PreparedStatement statement = connection.prepareStatement(
@@ -376,6 +417,19 @@ public class CampusDatabaseTest {
                      "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL");
              ResultSet resultSet = statement.executeQuery()) {
             return resultSet.next() ? resultSet.getInt(1) : 0;
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private boolean tableExists(String name) {
+        try (Connection connection = database.openConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?")) {
+            statement.setString(1, name);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                return resultSet.next() && resultSet.getInt(1) > 0;
+            }
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }

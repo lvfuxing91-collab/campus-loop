@@ -1,13 +1,18 @@
 package edu.campusloop.service;
 
+import edu.campusloop.core.enums.DealStatus;
+import edu.campusloop.core.enums.ItemStatus;
 import edu.campusloop.core.exception.BusinessRuleException;
 import edu.campusloop.core.exception.ValidationException;
 import edu.campusloop.core.logging.AppLogger;
 import edu.campusloop.core.model.Category;
+import edu.campusloop.core.model.Deal;
+import edu.campusloop.core.model.Item;
 import edu.campusloop.core.model.OperationLog;
 import edu.campusloop.core.model.StatsReport;
 import edu.campusloop.core.model.User;
 import edu.campusloop.core.repository.CategoryRepository;
+import edu.campusloop.core.repository.DealRepository;
 import edu.campusloop.core.repository.ItemRepository;
 import edu.campusloop.core.repository.OperationLogRepository;
 import edu.campusloop.core.repository.UserRepository;
@@ -25,16 +30,21 @@ public class AdminServiceImpl implements AdminService {
     private final UserRepository users;
     private final CategoryRepository categories;
     private final ItemRepository items;
+    private final DealRepository deals;
     private final OperationLogRepository logs;
     private final StatsService statsService;
+    private final TransactionRunner transactions;
 
     public AdminServiceImpl(UserRepository users, CategoryRepository categories, ItemRepository items,
-                            OperationLogRepository logs, StatsService statsService) {
+                            DealRepository deals, OperationLogRepository logs, StatsService statsService,
+                            TransactionRunner transactions) {
         this.users = users;
         this.categories = categories;
         this.items = items;
+        this.deals = deals;
         this.logs = logs;
         this.statsService = statsService;
+        this.transactions = transactions;
     }
 
     @Override
@@ -57,10 +67,24 @@ public class AdminServiceImpl implements AdminService {
 
     @Override
     public void takeDownItem(long adminId, long itemId, String reason) {
-        requireAdmin(adminId);
-        items.findById(itemId).orElseThrow(() -> new BusinessRuleException("物品不存在"));
-        items.updateStatus(itemId, edu.campusloop.core.enums.ItemStatus.OFF_SHELF);
-        audit(adminId, "管理员下架物品", "物品 #" + itemId + "，原因：" + (reason == null ? "未填写" : reason));
+        transactions.inTransaction(() -> {
+            requireAdmin(adminId);
+            Item item = items.findById(itemId).orElseThrow(() -> new BusinessRuleException("物品不存在"));
+            if (item.getStatus() == ItemStatus.COMPLETED) {
+                throw new BusinessRuleException("物品已完成流转，无法下架");
+            }
+            if (item.getStatus() == ItemStatus.RESERVED) {
+                for (Deal deal : deals.findByItem(itemId)) {
+                    if (deal.getStatus() == DealStatus.ACCEPTED) {
+                        deal.setStatus(DealStatus.CANCELLED);
+                        deal.setUpdatedAt(LocalDateTime.now());
+                        deals.update(deal);
+                    }
+                }
+            }
+            items.updateStatus(itemId, ItemStatus.OFF_SHELF);
+            audit(adminId, "管理员下架物品", "物品 #" + itemId + "，原因：" + (reason == null ? "未填写" : reason));
+        });
     }
 
     @Override

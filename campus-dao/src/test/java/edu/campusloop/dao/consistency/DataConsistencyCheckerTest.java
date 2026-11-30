@@ -13,6 +13,8 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.time.LocalDateTime;
+import java.sql.Connection;
+import java.sql.Statement;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -122,6 +124,7 @@ public class DataConsistencyCheckerTest {
 
     @Test
     public void multipleAcceptedDealsForSameItemAreReported() {
+        daos.itemRepository().updateStatus(1L, ItemStatus.RESERVED);
         insertDeal(DealStatus.ACCEPTED, 3L, 2L, null);
         insertDeal(DealStatus.ACCEPTED, 3L, 2L, null);
 
@@ -129,6 +132,68 @@ public class DataConsistencyCheckerTest {
 
         assertEquals(1, issues.size());
         assertEquals(DataConsistencyChecker.MULTIPLE_ACCEPTED_DEALS, issues.get(0).getRule());
+    }
+
+    @Test
+    public void acceptedDealRequiresReservedItem() {
+        long dealId = insertDeal(DealStatus.ACCEPTED, 3L, 2L, null);
+
+        List<ConsistencyIssue> issues = checker.checkAll();
+
+        assertEquals(1, issues.size());
+        assertEquals(DataConsistencyChecker.DEAL_ACCEPTED_ITEM_NOT_RESERVED, issues.get(0).getRule());
+        assertEquals(dealId, issues.get(0).getEntityId());
+    }
+
+    @Test
+    public void reservedItemRequiresAcceptedDeal() {
+        daos.itemRepository().updateStatus(1L, ItemStatus.RESERVED);
+
+        List<ConsistencyIssue> issues = checker.checkAll();
+
+        assertEquals(1, issues.size());
+        assertEquals(DataConsistencyChecker.ITEM_RESERVED_WITHOUT_ACCEPTED_DEAL, issues.get(0).getRule());
+        assertEquals(1L, issues.get(0).getEntityId());
+    }
+
+    @Test
+    public void acceptedDealAndReservedItemAreConsistent() {
+        daos.itemRepository().updateStatus(1L, ItemStatus.RESERVED);
+        insertDeal(DealStatus.ACCEPTED, 3L, 2L, null);
+
+        assertTrue(checker.checkAll().isEmpty());
+    }
+
+    @Test
+    public void sellerMustOwnItem() {
+        long dealId = insertDeal(DealStatus.PENDING, 2L, 3L, null);
+
+        List<ConsistencyIssue> issues = checker.checkAll();
+
+        assertEquals(1, issues.size());
+        assertEquals(DataConsistencyChecker.SELLER_NOT_ITEM_OWNER, issues.get(0).getRule());
+        assertEquals(dealId, issues.get(0).getEntityId());
+    }
+
+    @Test
+    public void sqliteForeignKeyCheckReportsOrphanRows() throws Exception {
+        try (Connection connection = database.openConnection();
+             Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA foreign_keys = OFF");
+            statement.execute("INSERT INTO favorites(user_id, item_id, created_at)"
+                    + " VALUES (99999, 1, '2026-11-23 10:00:00')");
+        }
+
+        List<ConsistencyIssue> issues = checker.checkAll();
+
+        assertTrue(issues.stream().anyMatch(i ->
+                DataConsistencyChecker.SQLITE_FOREIGN_KEY_VIOLATION.equals(i.getRule())));
+    }
+
+    @Test
+    public void healthyDatabasePassesNativeIntegrityChecks() {
+        assertTrue(checker.findForeignKeyViolations().isEmpty());
+        assertTrue(checker.findIntegrityErrors().isEmpty());
     }
 
     @Test
