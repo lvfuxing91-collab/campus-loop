@@ -126,10 +126,6 @@ public class ReviewServiceImpl implements ReviewService {
         log.setAction(action);
         log.setDetail(detail);
         log.setCreatedAt(LocalDateTime.now());
-        try {
-            logs.insert(log);
-        } catch (RuntimeException e) {
-            LOG.warning("操作日志写入失败：" + e.getMessage());
-        }
+        logs.insert(log);
     }
 }
