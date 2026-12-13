@@ -8,9 +8,9 @@ participant "界面" as UI
 participant "ItemServiceImpl" as I
 participant "ItemRepository" as IR
 participant "FavoriteRepository" as F
-participant "DealService\n<<接口设计>>" as D
+participant "DealServiceImpl" as D
 participant "事务连接" as TX
-participant "DealRepository\n<<接口设计>>" as DR
+participant "DealRepository" as DR
 database "SQLite" as DB
 == 物品发布与收藏 ==
 U -> UI : 填写并提交发布表单
@@ -26,14 +26,14 @@ I -> IR : findById(itemId)，检查物品存在
 I -> F : add(userId, itemId)
 F -> DB : INSERT OR IGNORE favorites
 I --> UI : 返回收藏结果
-== 流转状态设计 ==
+== 发起并接受流转 ==
 U -> D : createIntent(itemId, buyerId, message)
 D -> IR : 查询物品并校验在售/非本人
 D -> DR : 保存PENDING意向
 DR -> DB : INSERT deals
 U -> D : accept(dealId, sellerId)
 D -> TX : 校验卖家与PENDING，更新ACCEPTED/RESERVED
-== 完成流转的事务设计 ==
+== 完成流转的事务 ==
 U -> D : complete(dealId, sellerId)
 D -> TX : 开启同一Connection事务
 TX -> DR : 更新COMPLETED及成交时间
@@ -42,7 +42,7 @@ TX -> DB : 写完成日志并commit
 D --> U : 返回完成结果，开放互评
 note over UI,DB
 状态：PENDING→ACCEPTED→COMPLETED；PENDING可拒绝；未完成记录可按参与关系取消。
-流转/评价服务与仓储实现由迭代2补齐；事务设计要求所有相关写入共用同一Connection。
-任一步写入失败执行rollback；现有AbstractJdbcDao独立开连接，接入业务事务时需传递事务连接。
+服务通过TransactionRunner声明事务；事务内的仓储复用同一DatabaseManager绑定的Connection。
+流转、物品状态及日志写入共同提交；异常向外传播时整体回滚。
 end note
 @enduml

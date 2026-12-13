@@ -20,8 +20,7 @@ import edu.campusloop.dao.consistency.DataConsistencyChecker;
 import edu.campusloop.dao.db.DatabaseManager;
 import edu.campusloop.dao.db.SchemaInitializer;
 import org.junit.Before;
-import org.junit.BeforeClass;
-import org.junit.ClassRule;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
@@ -35,10 +34,10 @@ import static org.junit.Assert.assertTrue;
 
 public class ServiceFlowIntegrationTest {
 
-    @ClassRule
-    public static TemporaryFolder folder = new TemporaryFolder();
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
 
-    private static DatabaseManager database;
+    private DatabaseManager database;
 
     private DaoFactory daos;
     private AuthService authService;
@@ -48,16 +47,11 @@ public class ServiceFlowIntegrationTest {
     private StatsService statsService;
     private AdminService adminService;
 
-    @BeforeClass
-    public static void initializeDatabase() throws Exception {
-        Path databaseFile = folder.newFolder("database").toPath().resolve("campus.db");
-        database = DatabaseManager.initialize(databaseFile);
-        SchemaInitializer.initialize(database);
-    }
-
     @Before
-    public void setUp() {
-        resetDatabase();
+    public void setUp() throws Exception {
+        Path databaseFile = folder.newFolder("database").toPath().resolve("campus.db");
+        database = new DatabaseManager(databaseFile);
+        SchemaInitializer.initialize(database);
         daos = new DaoFactory(database);
         TransactionRunner transactions = work ->
                 database.inTransaction(connection -> {
@@ -80,20 +74,6 @@ public class ServiceFlowIntegrationTest {
         reviewService = services.reviewService();
         statsService = services.statsService();
         adminService = services.adminService();
-    }
-
-    private static void resetDatabase() {
-        database.execute("DROP TRIGGER IF EXISTS fail_operation_audit");
-        database.execute("DROP TRIGGER IF EXISTS fail_admin_item_update");
-        database.execute("DELETE FROM reviews");
-        database.execute("DELETE FROM deals");
-        database.execute("DELETE FROM favorites");
-        database.execute("DELETE FROM operation_logs");
-        database.execute("DELETE FROM items");
-        database.execute("DELETE FROM carbon_factors");
-        database.execute("DELETE FROM categories");
-        database.execute("DELETE FROM users");
-        SchemaInitializer.initialize(database);
     }
 
     @Test

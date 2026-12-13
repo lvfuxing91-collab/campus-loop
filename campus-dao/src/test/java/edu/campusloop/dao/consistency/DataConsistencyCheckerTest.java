@@ -9,8 +9,9 @@ import edu.campusloop.dao.DaoFactory;
 import edu.campusloop.dao.TestDatabase;
 import edu.campusloop.dao.db.DatabaseManager;
 import org.junit.Before;
-import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.time.LocalDateTime;
 import java.sql.Connection;
@@ -22,18 +23,16 @@ import static org.junit.Assert.assertTrue;
 
 public class DataConsistencyCheckerTest {
 
-    private static DatabaseManager database;
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private DatabaseManager database;
     private DaoFactory daos;
     private DataConsistencyChecker checker;
 
-    @BeforeClass
-    public static void createDatabase() {
-        database = TestDatabase.get();
-    }
-
     @Before
-    public void resetSchema() {
-        TestDatabase.resetSchema(database);
+    public void setUp() throws Exception {
+        database = TestDatabase.create(folder);
 
         daos = new DaoFactory(database);
         checker = new DataConsistencyChecker(database);

@@ -22,8 +22,9 @@ import edu.campusloop.dao.repository.ItemRepositoryImpl;
 import edu.campusloop.dao.repository.ReviewRepositoryImpl;
 import edu.campusloop.dao.repository.UserRepositoryImpl;
 import org.junit.Before;
-import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -42,7 +43,10 @@ import static org.junit.Assert.fail;
  */
 public class RepositoryBoundaryTest {
 
-    private static DatabaseManager database;
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private DatabaseManager database;
     private UserRepository users;
     private ItemRepository items;
     private CategoryRepository categories;
@@ -50,14 +54,9 @@ public class RepositoryBoundaryTest {
     private DealRepository deals;
     private ReviewRepository reviews;
 
-    @BeforeClass
-    public static void createDatabase() {
-        database = TestDatabase.get();
-    }
-
     @Before
-    public void resetSchema() {
-        TestDatabase.resetSchema(database);
+    public void setUp() throws Exception {
+        database = TestDatabase.create(folder);
         users = new UserRepositoryImpl(database);
         items = new ItemRepositoryImpl(database);
         categories = new CategoryRepositoryImpl(database);

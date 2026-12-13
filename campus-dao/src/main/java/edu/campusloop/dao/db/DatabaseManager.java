@@ -17,13 +17,11 @@ import java.util.List;
 
 public final class DatabaseManager {
 
-    private static volatile DatabaseManager instance;
-
     private final Path databaseFile;
     private final String jdbcUrl;
     private final ThreadLocal<Connection> transactionConnection = new ThreadLocal<>();
 
-    private DatabaseManager(Path databaseFile) {
+    public DatabaseManager(Path databaseFile) {
         this.databaseFile = databaseFile.toAbsolutePath().normalize();
         Path parent = this.databaseFile.getParent();
         if (parent != null) {
@@ -42,23 +40,6 @@ public final class DatabaseManager {
                     "未找到 SQLite JDBC 驱动", e);
         }
         configure();
-    }
-
-    public static synchronized DatabaseManager initialize(Path databaseFile) {
-        Path normalized = databaseFile.toAbsolutePath().normalize();
-        if (instance == null) {
-            instance = new DatabaseManager(normalized);
-        } else if (!instance.databaseFile.equals(normalized)) {
-            throw new IllegalStateException("DatabaseManager 已绑定到 " + instance.databaseFile);
-        }
-        return instance;
-    }
-
-    public static DatabaseManager getInstance() {
-        if (instance == null) {
-            throw new IllegalStateException("DatabaseManager 尚未初始化");
-        }
-        return instance;
     }
 
     public Path getDatabaseFile() {
