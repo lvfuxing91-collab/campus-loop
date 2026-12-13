@@ -15,7 +15,7 @@ public final class Bootstrap {
     }
 
     public static void start() {
-        DatabaseManager database = DatabaseManager.initialize(AppConfig.getInstance().getDatabasePath());
+        DatabaseManager database = new DatabaseManager(AppConfig.getInstance().getDatabasePath());
         SchemaInitializer.initialize(database);
 
         DaoFactory daos = new DaoFactory(database);

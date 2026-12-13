@@ -89,7 +89,11 @@ java -Dfile.encoding=UTF-8 -jar campus-app/target/campus-loop.jar
 
 ### 数据保存
 
-首次运行会在项目根目录的 `data/campus.db` 自动建库并写入演示数据，后续运行沿用该数据库。数据库包含使用过程中产生的数据；需要重置时，请先备份，再处理原文件。
+首次运行会自动建库并写入演示数据，后续运行沿用已有数据库。默认以启动时的工作目录为应用目录；从项目根目录启动时，数据库位于 `data/campus.db`，日志位于 `logs`，配置中的图片目录为 `data/images`。
+
+可通过 JVM 参数 `-Dcampusloop.home=目录` 指定应用目录，数据库默认存放在该目录的 `data/campus.db`；也可通过 `-Dcampusloop.db=数据库文件路径` 单独指定数据库文件，图片目录和日志目录仍按应用目录配置。相对路径按启动时的工作目录解析。
+
+数据库包含使用过程中产生的数据。备份或迁移前请先退出应用并确保没有其他进程访问数据库，再备份数据库文件；如果数据库旁仍有同名的 `-wal`、`-shm` 文件，也应一并保留。如果 `data/images` 中有需要保留的文件，也请一并备份。需要重置时，请先备份，不要直接删除原数据。
 
 ### 默认账号
 
@@ -126,7 +130,7 @@ campus-loop/
 
 | 模式 | 落点 |
 |---|---|
-| 单例 | `DatabaseManager`、`AppConfig` |
+| 单例 | `AppConfig` |
 | 工厂 | `DaoFactory`、`ServiceFactory` |
 | 模板方法 | `AbstractJdbcDao` |
 | 建造者 | `ItemQuery` |

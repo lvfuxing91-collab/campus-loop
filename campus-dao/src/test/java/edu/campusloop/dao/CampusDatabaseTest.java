@@ -26,8 +26,9 @@ import edu.campusloop.dao.repository.ItemRepositoryImpl;
 import edu.campusloop.dao.repository.ReviewRepositoryImpl;
 import edu.campusloop.dao.repository.UserRepositoryImpl;
 import org.junit.Before;
-import org.junit.BeforeClass;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
@@ -49,7 +50,10 @@ import static org.junit.Assert.fail;
 
 public class CampusDatabaseTest {
 
-    private static DatabaseManager database;
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private DatabaseManager database;
     private UserRepository users;
     private ItemRepository items;
     private CategoryRepository categories;
@@ -57,14 +61,9 @@ public class CampusDatabaseTest {
     private DealRepository deals;
     private ReviewRepository reviews;
 
-    @BeforeClass
-    public static void createDatabase() {
-        database = TestDatabase.get();
-    }
-
     @Before
-    public void resetSchema() {
-        TestDatabase.resetSchema(database);
+    public void setUp() throws Exception {
+        database = TestDatabase.create(folder);
 
         users = new UserRepositoryImpl(database);
         items = new ItemRepositoryImpl(database);
@@ -72,6 +71,49 @@ public class CampusDatabaseTest {
         favorites = new FavoriteRepositoryImpl(database);
         deals = new DealRepositoryImpl(database);
         reviews = new ReviewRepositoryImpl(database);
+    }
+
+    @Test
+    public void separateDatabaseInstancesKeepDataAndTransactionsIndependent() throws Exception {
+        DatabaseManager otherDatabase = TestDatabase.create(folder);
+        CategoryRepository otherCategories = new CategoryRepositoryImpl(otherDatabase);
+
+        try {
+            database.inTransaction(connection -> {
+                database.inTransaction(nested -> {
+                    assertTrue(connection == nested);
+                    Category first = new Category();
+                    first.setName("第一个数据库的分类");
+                    first.setSortOrder(90);
+                    first.setEnabled(true);
+                    categories.insert(first);
+                    return null;
+                });
+                otherDatabase.inTransaction(otherConnection -> {
+                    Category second = new Category();
+                    second.setName("第二个数据库的分类");
+                    second.setSortOrder(91);
+                    second.setEnabled(true);
+                    otherCategories.insert(second);
+                    return null;
+                });
+                throw new IllegalStateException("rollback first database");
+            });
+            fail("第一个数据库应回滚");
+        } catch (IllegalStateException expected) {
+            assertEquals("rollback first database", expected.getMessage());
+        }
+
+        assertEquals(5, categories.findAll().size());
+        assertEquals(6, otherCategories.findAll().size());
+        assertNull(database.currentTransactionConnection());
+        assertNull(otherDatabase.currentTransactionConnection());
+        try (Connection connection = otherDatabase.openConnection();
+             java.sql.Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("PRAGMA foreign_keys")) {
+            assertTrue(result.next());
+            assertEquals(1, result.getInt(1));
+        }
     }
 
     @Test
