@@ -102,7 +102,7 @@ public class MainFrame extends JFrame {
         JMenuItem about = new JMenuItem("关于");
         about.addActionListener(e -> JOptionPane.showMessageDialog(this,
                 "低碳校园资源循环流转系统\n版本 1.0.0\n《软件构造》分组实验\n\n"
-                        + "第三组：成员1（数据层） / 成员2（业务与测试） / 成员3（GUI 与交付）",
+                        + "第三组：张颢严（数据层） / 黄昌睿（业务与测试） / 吕福星（GUI 与交付）",
                 "关于", JOptionPane.INFORMATION_MESSAGE));
         helpMenu.add(about);
 
